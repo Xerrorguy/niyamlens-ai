@@ -1,6 +1,7 @@
 
 import hashlib
 import json
+import unicodedata
 from collections import Counter
 
 import streamlit as st
@@ -10,6 +11,20 @@ from core.rule_extractor import extract_rules
 from core.decision_engine import simulate_decision
 from core.graph_dashboard import show_graph_dashboard
 
+from core.ui import (
+    apply_styles,
+    render_brand,
+    render_hero,
+    feature_card,
+    section_header,
+    rule_tag,
+    render_footer
+)
+
+
+# ==========================================
+# APPLICATION CONFIGURATION
+# ==========================================
 
 st.set_page_config(
     page_title="NiyamLens AI",
@@ -18,64 +33,22 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
-
-# CUSTOM STYLING
-
-st.markdown("""
-<style>
-.block-container {
-    padding-top: 2rem;
-    padding-bottom: 3rem;
-}
-
-[data-testid="stMetric"] {
-    background: rgba(99,102,241,0.08);
-    border: 1px solid rgba(129,140,248,0.25);
-    padding: 18px;
-    border-radius: 14px;
-}
-
-.stButton > button {
-    border-radius: 10px;
-    font-weight: 600;
-    min-height: 45px;
-}
-
-.hero {
-    padding: 28px;
-    border-radius: 18px;
-    background: linear-gradient(
-        120deg, #111827, #312e81
-    );
-    border: 1px solid #6366f1;
-    margin-bottom: 24px;
-    color: white;
-}
-
-.hero h1 {
-    color: white;
-    font-size: 42px;
-    margin: 0;
-}
-
-.hero h3 {
-    color: #e0e7ff;
-}
-
-.hero p {
-    color: #c7d2fe;
-}
-</style>
-""", unsafe_allow_html=True)
+apply_styles()
 
 
+# ==========================================
 # SESSION STATE
+# ==========================================
 
 defaults = {
     "analysis": None,
     "document_id": None,
+    "document_name": None,
     "pages": [],
-    "decision": None
+    "decision": None,
+    "scenario_input": "",
+    "navigation": "🏠 Overview",
+    "upload_version": 0
 }
 
 for key, value in defaults.items():
@@ -83,14 +56,66 @@ for key, value in defaults.items():
         st.session_state[key] = value
 
 
-def reset_analysis():
+def clear_analysis():
+
     st.session_state.analysis = None
     st.session_state.decision = None
-    st.session_state.pop("scenario_input", None)
+    st.session_state.scenario_input = ""
 
 
-def json_export(data, filename, label):
-    report = json.dumps(
+def reset_workspace():
+
+    clear_analysis()
+
+    st.session_state.document_id = None
+    st.session_state.document_name = None
+    st.session_state.pages = []
+    st.session_state.upload_version += 1
+    st.session_state.navigation = "🏠 Overview"
+
+
+def navigate(page):
+
+    st.session_state.navigation = page
+
+
+# ==========================================
+# HELPER FUNCTIONS
+# ==========================================
+
+def normalize_text(value):
+
+    text = unicodedata.normalize(
+        "NFKC", str(value or "")
+    )
+
+    return " ".join(
+        text.casefold().split()
+    )
+
+
+def evidence_matches(rule, pages):
+
+    source = next(
+        (
+            page["text"]
+            for page in pages
+            if str(page["page"])
+            == str(rule.source_page)
+        ),
+        ""
+    )
+
+    quote = normalize_text(rule.evidence)
+
+    return bool(
+        quote and quote in normalize_text(source)
+    )
+
+
+def download_json(data, filename, label):
+
+    content = json.dumps(
         data,
         indent=2,
         ensure_ascii=False
@@ -98,498 +123,467 @@ def json_export(data, filename, label):
 
     st.download_button(
         label,
-        data=report,
+        data=content,
         file_name=filename,
         mime="application/json",
         use_container_width=True
     )
 
-    with st.expander("Preview JSON"):
-        st.code(report, language="json")
+
+def current_decision():
+
+    decision = st.session_state.decision
+
+    if not decision:
+        return None
+
+    if decision.get("scenario") != (
+        st.session_state.scenario_input
+    ):
+        return None
+
+    return decision
 
 
-# SIDEBAR
+def status_message(status):
+
+    if status in [
+        "Satisfied",
+        "Assessed Conditions Satisfied"
+    ]:
+        st.success(status)
+
+    elif status in [
+        "Violated",
+        "Rule Conflict Detected"
+    ]:
+        st.error(status)
+
+    elif status in [
+        "Unknown",
+        "More Information Required"
+    ]:
+        st.warning(status)
+
+    else:
+        st.info(status)
+
+
+# ==========================================
+# SIDEBAR NAVIGATION
+# ==========================================
 
 with st.sidebar:
 
-    st.title("🔍 NiyamLens AI")
-    st.caption("From Documents to Decisions")
-
-    st.divider()
-    st.subheader("Workspace")
-
-    st.write("📄 Document Intelligence")
-    st.write("🧠 AI Rule Extraction")
-    st.write("🛡️ Evidence Verification")
-    st.write("📊 Rule Analytics")
-    st.write("⚡ Decision Simulator")
-    st.write("🌐 Interactive Evidence Graph")
+    render_brand()
 
     st.divider()
 
-    st.caption("Secret Santa Hackathon 2026")
-    st.caption("Version 0.4 | Evidence Intelligence")
+    st.caption("WORKSPACE")
 
-    if st.button(
-        "Reset Analysis",
-        use_container_width=True
-    ):
-        reset_analysis()
-        st.rerun()
-
-
-# HERO
-
-st.markdown("""
-<div class="hero">
-    <h1>NiyamLens AI</h1>
-    <h3>From Documents to Decisions</h3>
-    <p>
-        Understand complex rules. Verify source
-        evidence. Simulate decisions. Explore
-        intelligent evidence graphs.
-    </p>
-</div>
-""", unsafe_allow_html=True)
-
-
-# DOCUMENT UPLOAD
-
-st.subheader("📂 Document Workspace")
-
-uploaded_file = st.file_uploader(
-    "Upload a policy, rulebook or guideline",
-    type=["pdf"]
-)
-
-st.caption(
-    "Use public, text-based PDFs. "
-    "Extracted text is sent to Gemini "
-    "when AI analysis is requested."
-)
-
-if uploaded_file is None:
-
-    reset_analysis()
-    st.session_state.document_id = None
-    st.session_state.pages = []
-
-    st.info("Upload a PDF to get started.")
-
-    columns = st.columns(4)
-
-    features = [
-        ("📄 Understand", "Extract document text."),
-        ("🧠 Analyse", "Identify structured rules."),
-        ("⚡ Simulate", "Evaluate scenarios."),
-        ("🌐 Explore", "Visualize evidence links.")
-    ]
-
-    for column, feature in zip(
-        columns, features
-    ):
-        with column:
-            st.subheader(feature[0])
-            st.write(feature[1])
-
-    st.stop()
-
-
-# PDF PROCESSING
-
-file_bytes = uploaded_file.getvalue()
-
-document_id = hashlib.sha256(
-    file_bytes
-).hexdigest()
-
-if document_id != st.session_state.document_id:
-
-    reset_analysis()
-    st.session_state.pages = []
-    st.session_state.document_id = None
-
-    try:
-
-        with st.spinner("Processing document..."):
-
-            st.session_state.pages = (
-                extract_pdf_text(file_bytes)
-            )
-
-        st.session_state.document_id = document_id
-
-    except Exception:
-
-        st.error("Unable to read this PDF.")
-        st.stop()
-
-
-pages = st.session_state.pages
-
-total_words = sum(
-    len(page["text"].split())
-    for page in pages
-)
-
-if total_words == 0:
-
-    st.warning(
-        "No readable text found. "
-        "Scanned PDFs require OCR."
+    page = st.radio(
+        "Navigation",
+        [
+            "🏠 Overview",
+            "📂 Documents",
+            "🧠 Rule Explorer",
+            "🛡️ Evidence Inspector",
+            "⚡ Decision Simulator",
+            "🌐 Evidence Graph",
+            "📥 Reports"
+        ],
+        key="navigation",
+        label_visibility="collapsed"
     )
 
-    st.stop()
+    st.divider()
 
+    st.caption("WORKSPACE STATUS")
 
-st.success("Document processed successfully!")
-
-c1, c2, c3 = st.columns(3)
-
-c1.metric("Total Pages", len(pages))
-c2.metric("Total Words", f"{total_words:,}")
-c3.metric("Status", "Ready")
-
-
-# AI ANALYSIS
-
-st.divider()
-
-if st.button(
-    "🧠 Analyse Document with AI",
-    type="primary",
-    use_container_width=True
-):
-
-    reset_analysis()
-
-    try:
-
-        with st.spinner(
-            "Extracting rules and evidence..."
-        ):
-
-            st.session_state.analysis = (
-                extract_rules(pages)
-            )
-
-        st.success("AI analysis completed!")
-
-    except Exception as error:
-
-        st.error(
-            "AI analysis failed. Check API "
-            "configuration, model and quota."
-        )
-
+    if st.session_state.document_id:
+        st.success("Document loaded")
         st.caption(
-            f"Error type: {type(error).__name__}"
+            st.session_state.document_name
         )
+    else:
+        st.info("Awaiting document")
+
+    if st.session_state.analysis is not None:
+        st.success("AI analysis ready")
+    else:
+        st.caption("AI analysis pending")
+
+    if current_decision():
+        st.success("Scenario evaluated")
+
+    st.divider()
+
+    st.button(
+        "Reset Workspace",
+        on_click=reset_workspace,
+        use_container_width=True
+    )
+
+    st.caption("Version 1.0")
+    st.caption("Secret Santa Hackathon 2026")
 
 
 analysis = st.session_state.analysis
+pages = st.session_state.pages
+
+rules = (
+    analysis.rules
+    if analysis is not None
+    else []
+)
 
 
-# INTELLIGENCE DASHBOARD
+# ==========================================
+# PAGE 1: OVERVIEW
+# ==========================================
 
-if analysis is not None:
+if page == "🏠 Overview":
 
-    rules = analysis.rules
+    render_hero()
 
-    category_counts = Counter(
-        rule.category for rule in rules
-    )
+    if analysis is None:
 
-    st.divider()
-    st.header("📊 Intelligence Dashboard")
+        section_header(
+            "PLATFORM CAPABILITIES",
+            "Intelligence, beyond summarization"
+        )
 
-    c1, c2, c3, c4 = st.columns(4)
-
-    c1.metric("Extracted Rules", len(rules))
-
-    c2.metric(
-        "Eligibility Rules",
-        category_counts.get("Eligibility", 0)
-    )
-
-    c3.metric(
-        "Restrictions",
-        category_counts.get("Restriction", 0)
-    )
-
-    c4.metric(
-        "Evidence Matched",
-        len(rules)
-    )
-
-    st.caption(
-        "Quotation matching confirms source text, "
-        "not necessarily correct interpretation."
-    )
-
-    tabs = st.tabs([
-        "📋 Overview",
-        "🧠 Extracted Rules",
-        "🛡️ Evidence",
-        "📥 Export",
-        "⚡ Decision Simulator",
-        "🌐 Evidence Graph"
-    ])
-
-
-    # TAB 1: OVERVIEW
-
-    with tabs[0]:
-
-        st.subheader(analysis.document_title)
-        st.write(analysis.summary)
-
-        st.subheader("Rule Distribution")
-
-        if category_counts:
-
-            chart_data = [
-                {
-                    "Category": category,
-                    "Rules": count
-                }
-                for category, count
-                in category_counts.items()
-            ]
-
-            st.bar_chart(
-                chart_data,
-                x="Category",
-                y="Rules",
-                color="#818CF8"
+        features = [
+            (
+                "📄",
+                "Document Intelligence",
+                "Extract readable text from "
+                "complex policy documents."
+            ),
+            (
+                "🧠",
+                "AI Rule Extraction",
+                "Transform unstructured text "
+                "into structured, actionable rules."
+            ),
+            (
+                "🛡️",
+                "Evidence Verification",
+                "Check supporting quotations "
+                "against original source pages."
+            ),
+            (
+                "⚡",
+                "Decision Simulator",
+                "Evaluate what-if scenarios "
+                "and identify missing information."
+            ),
+            (
+                "🌐",
+                "Evidence Graph",
+                "Explore visual connections "
+                "between rules and decisions."
+            ),
+            (
+                "📥",
+                "Intelligence Reports",
+                "Export structured results "
+                "for review and documentation."
             )
+        ]
 
-            st.dataframe(
-                chart_data,
-                hide_index=True,
-                use_container_width=True
-            )
+        for start in range(0, len(features), 3):
 
-        else:
-            st.info("No rules extracted.")
+            columns = st.columns(3)
 
+            for column, feature in zip(
+                columns, features[start:start+3]
+            ):
+                with column:
+                    feature_card(*feature)
 
-    # TAB 2: RULE EXPLORER
+        st.button(
+            "🚀 Open Document Workspace",
+            type="primary",
+            use_container_width=True,
+            on_click=navigate,
+            args=("📂 Documents",)
+        )
 
-    with tabs[1]:
+        st.divider()
 
-        st.subheader("Intelligent Rule Explorer")
+        st.subheader("How NiyamLens works")
 
-        left, right = st.columns(2)
+        st.markdown("""
+        **Upload → Extract → Verify → Simulate → Explore**
+
+        Every stage preserves a connection
+        to the original document.
+        """)
+
+    else:
+
+        section_header(
+            "LIVE INTELLIGENCE",
+            "Document Intelligence Dashboard"
+        )
+
+        matched = sum(
+            evidence_matches(rule, pages)
+            for rule in rules
+        )
+
+        categories = Counter(
+            rule.category for rule in rules
+        )
+
+        c1, c2, c3, c4 = st.columns(4)
+
+        c1.metric(
+            "Extracted Rules",
+            len(rules)
+        )
+
+        c2.metric(
+            "Evidence Matched",
+            f"{matched}/{len(rules)}"
+        )
+
+        c3.metric(
+            "Source Pages",
+            len(pages)
+        )
+
+        c4.metric(
+            "Rule Categories",
+            len(categories)
+        )
+
+        st.caption(
+            "Evidence matching checks quotation "
+            "presence, not correctness of interpretation."
+        )
+
+        left, right = st.columns([3, 2])
 
         with left:
 
-            category = st.selectbox(
-                "Filter by category",
-                ["All Categories"]
-                + sorted(category_counts.keys()),
-                key="rule_category"
-            )
+            with st.container(border=True):
+
+                st.subheader("Document Summary")
+                st.markdown(
+                    f"**{analysis.document_title}**"
+                )
+                st.write(analysis.summary)
 
         with right:
 
-            search = st.text_input(
-                "Search rules",
-                placeholder="Eligibility, deadline..."
-            )
-
-        filtered = []
-
-        for index, rule in enumerate(
-            rules, start=1
-        ):
-
-            category_match = (
-                category == "All Categories"
-                or rule.category == category
-            )
-
-            searchable = (
-                f"{rule.title} "
-                f"{rule.description} "
-                f"{rule.condition} "
-                f"{rule.evidence}"
-            ).lower()
-
-            if (
-                category_match
-                and search.lower() in searchable
-            ):
-                filtered.append((index, rule))
-
-        st.caption(
-            f"Showing {len(filtered)} "
-            f"of {len(rules)} rules"
-        )
-
-        for index, rule in filtered:
-
             with st.container(border=True):
 
-                st.caption(
-                    f"R-{index:03d} | {rule.category}"
-                )
+                st.subheader("Rule Distribution")
 
-                st.subheader(rule.title)
-                st.write(rule.description)
+                if categories:
 
-                left, right = st.columns(2)
+                    st.bar_chart(
+                        [
+                            {
+                                "Category": name,
+                                "Rules": count
+                            }
+                            for name, count
+                            in categories.items()
+                        ],
+                        x="Category",
+                        y="Rules",
+                        color="#818CF8"
+                    )
 
-                with left:
-                    st.markdown("**Condition**")
-                    st.write(rule.condition)
+                else:
+                    st.info("No rules extracted.")
 
-                with right:
-                    st.markdown("**Consequence**")
-                    st.write(rule.consequence)
+        decision = current_decision()
 
-                if rule.exceptions:
+        if decision:
 
-                    st.markdown("**Exceptions**")
+            st.subheader(
+                "Latest Scenario Assessment"
+            )
 
-                    for exception in rule.exceptions:
-                        st.write("•", exception)
+            status_message(
+                decision["overall_status"]
+            )
 
-                with st.expander(
-                    f"Source evidence — "
-                    f"Page {rule.source_page}"
+            st.write(decision["summary"])
+
+        st.subheader("Quick Actions")
+
+        c1, c2, c3 = st.columns(3)
+
+        c1.button(
+            "Explore Rules",
+            on_click=navigate,
+            args=("🧠 Rule Explorer",),
+            use_container_width=True
+        )
+
+        c2.button(
+            "Simulate Scenario",
+            on_click=navigate,
+            args=("⚡ Decision Simulator",),
+            use_container_width=True
+        )
+
+        c3.button(
+            "Explore Evidence Graph",
+            on_click=navigate,
+            args=("🌐 Evidence Graph",),
+            use_container_width=True
+        )
+
+
+# ==========================================
+# PAGE 2: DOCUMENT WORKSPACE
+# ==========================================
+
+elif page == "📂 Documents":
+
+    section_header(
+        "DOCUMENT INTELLIGENCE",
+        "Document Workspace",
+        "Upload a text-based policy, "
+        "rulebook or guideline."
+    )
+
+    st.caption(
+        "Use public, non-sensitive documents. "
+        "Extracted text is sent to Gemini "
+        "when AI analysis is requested."
+    )
+
+    uploaded_file = st.file_uploader(
+        "Upload PDF document",
+        type=["pdf"],
+        key=(
+            f"pdf_upload_"
+            f"{st.session_state.upload_version}"
+        )
+    )
+
+    if uploaded_file is not None:
+
+        file_bytes = uploaded_file.getvalue()
+
+        document_id = hashlib.sha256(
+            file_bytes
+        ).hexdigest()
+
+        if document_id != (
+            st.session_state.document_id
+        ):
+
+            clear_analysis()
+
+            st.session_state.pages = []
+            st.session_state.document_id = None
+            st.session_state.document_name = None
+
+            try:
+
+                with st.spinner(
+                    "Processing document..."
                 ):
 
-                    st.text(rule.evidence)
-
-
-    # TAB 3: EVIDENCE INSPECTOR
-
-    with tabs[2]:
-
-        st.subheader("Source Evidence Inspector")
-
-        page_lookup = {
-            page["page"]: page["text"]
-            for page in pages
-        }
-
-        if rules:
-
-            selected_index = st.selectbox(
-                "Select a rule",
-                list(range(len(rules))),
-                format_func=lambda i: (
-                    f"R-{i+1:03d} — "
-                    f"{rules[i].title}"
-                ),
-                key="evidence_rule"
-            )
-
-            rule = rules[selected_index]
-
-            st.markdown("**Supporting quotation**")
-            st.text(rule.evidence)
-
-            st.info(
-                f"Source: PDF page {rule.source_page}"
-            )
-
-            with st.expander(
-                "Read full source page",
-                expanded=True
-            ):
-
-                st.text(
-                    page_lookup.get(
-                        rule.source_page,
-                        "Source unavailable."
+                    extracted_pages = (
+                        extract_pdf_text(file_bytes)
                     )
+
+                st.session_state.pages = (
+                    extracted_pages
                 )
 
+                st.session_state.document_id = (
+                    document_id
+                )
+
+                st.session_state.document_name = (
+                    uploaded_file.name
+                )
+
+            except Exception as error:
+
+                st.error(
+                    "Unable to process this PDF."
+                )
+
+                st.caption(
+                    f"Error type: "
+                    f"{type(error).__name__}"
+                )
+
+    pages = st.session_state.pages
+
+    if st.session_state.document_id:
+
+        total_words = sum(
+            len(p["text"].split())
+            for p in pages
+        )
+
+        st.subheader(
+            st.session_state.document_name
+        )
+
+        c1, c2, c3 = st.columns(3)
+
+        c1.metric("Pages", len(pages))
+        c2.metric("Words", f"{total_words:,}")
+        c3.metric(
+            "Status",
+            "Ready" if total_words else "No text"
+        )
+
+        if not total_words:
+
+            st.warning(
+                "No readable text detected. "
+                "Scanned PDFs require OCR."
+            )
+
         else:
-            st.info("No evidence available.")
 
+            st.success(
+                "Document successfully processed."
+            )
 
-    # TAB 4: EXPORT
+            st.divider()
 
-    with tabs[3]:
+            if st.button(
+                "🧠 Analyse Document with AI",
+                type="primary",
+                use_container_width=True
+            ):
 
-        st.subheader("Export Intelligence Report")
-
-        report_data = analysis.model_dump()
-
-        for index, rule_data in enumerate(
-            report_data["rules"], start=1
-        ):
-            rule_data["rule_id"] = f"R-{index:03d}"
-
-        json_export(
-            report_data,
-            "niyamlens_analysis.json",
-            "Download JSON Report"
-        )
-
-
-    # TAB 5: DECISION SIMULATOR
-
-    with tabs[4]:
-
-        st.header("⚡ What-if Decision Simulator")
-
-        st.write(
-            "Evaluate a scenario against "
-            "the extracted document rules."
-        )
-
-        st.caption(
-            "Use fictional or non-sensitive scenarios. "
-            "Scenario text is sent to the AI provider."
-        )
-
-        scenario = st.text_area(
-            "Describe your scenario",
-            placeholder=(
-                "We are a team of five members "
-                "using an old GitHub repository."
-            ),
-            height=150,
-            max_chars=5000,
-            key="scenario_input"
-        )
-
-        if st.button(
-            "Simulate Decision",
-            type="primary",
-            use_container_width=True,
-            disabled=not rules
-        ):
-
-            st.session_state.decision = None
-
-            if not scenario.strip():
-
-                st.warning("Please enter a scenario.")
-
-            else:
+                clear_analysis()
 
                 try:
 
                     with st.spinner(
-                        "Evaluating scenario..."
+                        "Extracting rules and "
+                        "source evidence..."
                     ):
 
-                        st.session_state.decision = (
-                            simulate_decision(
-                                scenario,
-                                rules
-                            )
+                        st.session_state.analysis = (
+                            extract_rules(pages)
                         )
+
+                    st.rerun()
 
                 except Exception as error:
 
                     st.error(
-                        "Decision simulation failed."
+                        "AI analysis failed. "
+                        "Check API configuration, "
+                        "model availability and quota."
                     )
 
                     st.caption(
@@ -597,247 +591,640 @@ if analysis is not None:
                         f"{type(error).__name__}"
                     )
 
-        decision = st.session_state.decision
+            if st.session_state.analysis is not None:
 
-        if decision is not None:
+                st.success(
+                    "AI analysis completed."
+                )
 
-            if decision["scenario"] != scenario:
+                st.button(
+                    "Open Intelligence Dashboard",
+                    on_click=navigate,
+                    args=("🏠 Overview",),
+                    use_container_width=True
+                )
 
-                st.info(
-                    "Scenario changed. "
-                    "Run the simulator again."
+        st.subheader("Original Document")
+
+        for source_page in pages:
+
+            with st.expander(
+                f"Page {source_page['page']}"
+            ):
+
+                st.text(
+                    source_page["text"]
+                    or "No readable text."
+                )
+
+    else:
+
+        st.info(
+            "Upload a PDF to begin analysis."
+        )
+
+
+# ==========================================
+# ANALYSIS REQUIRED
+# ==========================================
+
+elif analysis is None:
+
+    st.info(
+        "Upload and analyse a document "
+        "to unlock this module."
+    )
+
+    st.button(
+        "Open Documents",
+        on_click=navigate,
+        args=("📂 Documents",),
+        type="primary"
+    )
+
+
+# ==========================================
+# PAGE 3: RULE EXPLORER
+# ==========================================
+
+elif page == "🧠 Rule Explorer":
+
+    section_header(
+        "STRUCTURED INTELLIGENCE",
+        "Rule Explorer",
+        "Search and inspect extracted rules."
+    )
+
+    categories = sorted({
+        rule.category for rule in rules
+    })
+
+    c1, c2 = st.columns([2, 1])
+
+    with c1:
+
+        search = st.text_input(
+            "Search rules",
+            placeholder=(
+                "Search eligibility, deadline..."
+            )
+        )
+
+    with c2:
+
+        category = st.selectbox(
+            "Category",
+            ["All Categories"] + categories
+        )
+
+    filtered = []
+
+    for index, rule in enumerate(
+        rules, start=1
+    ):
+
+        searchable = (
+            f"{rule.title} "
+            f"{rule.description} "
+            f"{rule.condition} "
+            f"{rule.evidence}"
+        ).casefold()
+
+        if (
+            search.casefold() in searchable
+            and (
+                category == "All Categories"
+                or rule.category == category
+            )
+        ):
+
+            filtered.append((index, rule))
+
+    st.caption(
+        f"Showing {len(filtered)} "
+        f"of {len(rules)} rules"
+    )
+
+    if not filtered:
+        st.info("No matching rules found.")
+
+    for index, rule in filtered:
+
+        with st.container(border=True):
+
+            rule_tag(
+                f"R-{index:03d}",
+                rule.category
+            )
+
+            st.subheader(rule.title)
+            st.write(rule.description)
+
+            c1, c2 = st.columns(2)
+
+            with c1:
+
+                st.markdown("**Condition**")
+                st.write(rule.condition)
+
+            with c2:
+
+                st.markdown("**Consequence**")
+                st.write(rule.consequence)
+
+            if rule.exceptions:
+
+                st.markdown("**Exceptions**")
+
+                for exception in rule.exceptions:
+                    st.write("•", exception)
+
+            if evidence_matches(rule, pages):
+
+                st.success(
+                    "Source quotation matched"
                 )
 
             else:
 
-                st.divider()
-                st.subheader("Decision Assessment")
-
-                status = decision["overall_status"]
-
-                if status == "Rule Conflict Detected":
-                    st.error(status)
-
-                elif status == "More Information Required":
-                    st.warning(status)
-
-                elif status == "Assessed Conditions Satisfied":
-                    st.success(status)
-
-                else:
-                    st.info(status)
-
-                st.write(decision["summary"])
-
-                assessments = decision["assessments"]
-
-                counts = Counter(
-                    item["status"]
-                    for item in assessments
+                st.warning(
+                    "Quotation requires verification"
                 )
 
-                statuses = [
-                    "Satisfied",
-                    "Violated",
-                    "Unknown",
-                    "Not Applicable"
-                ]
+            with st.expander(
+                f"Source Evidence · "
+                f"Page {rule.source_page}"
+            ):
 
-                columns = st.columns(4)
-
-                for column, name in zip(
-                    columns, statuses
-                ):
-                    column.metric(
-                        name,
-                        counts.get(name, 0)
-                    )
-
-                st.subheader(
-                    "Assessment Distribution"
-                )
-
-                st.bar_chart(
-                    [
-                        {
-                            "Status": name,
-                            "Rules": counts.get(name, 0)
-                        }
-                        for name in statuses
-                    ],
-                    x="Status",
-                    y="Rules",
-                    color="#818CF8"
-                )
-
-                missing_items = [
-                    (item["rule_id"], missing)
-                    for item in assessments
-                    if item["status"] == "Unknown"
-                    for missing in item.get(
-                        "missing_information", []
-                    )
-                ]
-
-                if missing_items:
-
-                    st.subheader(
-                        "🔎 Missing Information"
-                    )
-
-                    with st.container(border=True):
-
-                        for rule_id, missing in missing_items:
-
-                            st.write(
-                                f"• {rule_id}: {missing}"
-                            )
-
-                st.subheader(
-                    "Rule-by-Rule Assessment"
-                )
-
-                selected_status = st.selectbox(
-                    "Filter assessments",
-                    ["All Assessments"] + statuses,
-                    key="decision_status_filter"
-                )
-
-                for item in assessments:
-
-                    if (
-                        selected_status != "All Assessments"
-                        and item["status"] != selected_status
-                    ):
-                        continue
-
-                    with st.container(border=True):
-
-                        st.caption(
-                            f"{item['rule_id']} | "
-                            f"{item['category']}"
-                        )
-
-                        st.subheader(
-                            item["rule_title"]
-                        )
-
-                        if item["status"] == "Satisfied":
-                            st.success("Satisfied")
-
-                        elif item["status"] == "Violated":
-                            st.error("Violated")
-
-                        elif item["status"] == "Unknown":
-                            st.warning("Unknown")
-
-                        else:
-                            st.info(item["status"])
-
-                        st.markdown("**Reasoning**")
-                        st.write(item["reasoning"])
-
-                        if item.get("missing_information"):
-
-                            st.markdown(
-                                "**Missing Information**"
-                            )
-
-                            for missing in item[
-                                "missing_information"
-                            ]:
-                                st.write("•", missing)
-
-                        st.markdown("**Suggested Action**")
-
-                        st.write(
-                            item["suggested_action"]
-                        )
-
-                        with st.expander(
-                            f"Source Evidence — "
-                            f"Page {item['source_page']}"
-                        ):
-                            st.text(item["evidence"])
-
-                st.divider()
-
-                json_export(
-                    decision,
-                    "niyamlens_decision.json",
-                    "Download Decision Report"
-                )
-
-                st.caption(
-                    "AI-assisted assessment of "
-                    "extracted rules only. "
-                    "Human verification is required."
-                )
-
-                st.info(
-                    "Open the Evidence Graph tab "
-                    "to visualize these assessments."
-                )
+                st.text(rule.evidence)
 
 
-    # TAB 6: INTERACTIVE EVIDENCE GRAPH
+# ==========================================
+# PAGE 4: EVIDENCE INSPECTOR
+# ==========================================
 
-    with tabs[5]:
+elif page == "🛡️ Evidence Inspector":
 
-        current_decision = (
-            st.session_state.decision
-        )
+    section_header(
+        "TRACEABLE AI",
+        "Evidence Inspector",
+        "Compare extracted quotations "
+        "with original source pages."
+    )
 
-        current_scenario = (
-            st.session_state.get(
-                "scenario_input", ""
+    matched = sum(
+        evidence_matches(rule, pages)
+        for rule in rules
+    )
+
+    c1, c2, c3 = st.columns(3)
+
+    c1.metric("Total Rules", len(rules))
+    c2.metric("Matched", matched)
+    c3.metric(
+        "Needs Review",
+        len(rules) - matched
+    )
+
+    if rules:
+
+        selected = st.selectbox(
+            "Select a rule",
+            list(range(len(rules))),
+            format_func=lambda i: (
+                f"R-{i+1:03d} — "
+                f"{rules[i].title}"
             )
         )
 
-        if (
-            current_decision is not None
-            and current_decision["scenario"]
-            != current_scenario
-        ):
-            current_decision = None
+        rule = rules[selected]
 
-        show_graph_dashboard(
-            analysis=analysis,
-            decision=current_decision
+        st.subheader(rule.title)
+
+        left, right = st.columns(2)
+
+        with left:
+
+            with st.container(border=True):
+
+                st.subheader("Extracted Evidence")
+
+                st.text(rule.evidence)
+
+                st.caption(
+                    f"PDF Page {rule.source_page}"
+                )
+
+                if evidence_matches(rule, pages):
+
+                    st.success(
+                        "Quotation found in source"
+                    )
+
+                else:
+
+                    st.warning(
+                        "Exact normalized quotation "
+                        "not found"
+                    )
+
+        with right:
+
+            with st.container(border=True):
+
+                st.subheader("Original Source")
+
+                source = next(
+                    (
+                        p["text"]
+                        for p in pages
+                        if str(p["page"])
+                        == str(rule.source_page)
+                    ),
+                    "Source page unavailable."
+                )
+
+                with st.expander(
+                    "Read source page",
+                    expanded=True
+                ):
+
+                    st.text(source)
+
+        st.caption(
+            "A matched quotation does not "
+            "guarantee correct AI interpretation."
         )
 
+    else:
 
-# ORIGINAL DOCUMENT
+        st.info("No evidence available.")
 
-st.divider()
 
-with st.expander(
-    "📄 Original Document Preview"
-):
+# ==========================================
+# PAGE 5: DECISION SIMULATOR
+# ==========================================
 
-    for page in pages:
+elif page == "⚡ Decision Simulator":
 
-        st.markdown(
-            f"### Page {page['page']}"
+    section_header(
+        "WHAT-IF INTELLIGENCE",
+        "Decision Simulator",
+        "Evaluate hypothetical scenarios "
+        "against extracted document rules."
+    )
+
+    st.caption(
+        "Use fictional or non-sensitive scenarios. "
+        "Scenario text is sent to Gemini."
+    )
+
+    def update_scenario():
+
+        st.session_state.scenario_input = (
+            st.session_state.scenario_editor
         )
 
-        st.text(
-            page["text"] or "No readable text."
+    scenario = st.text_area(
+        "Describe your scenario",
+        value=st.session_state.scenario_input,
+        placeholder=(
+            "We are a team of five members "
+            "using an existing GitHub repository."
+        ),
+        height=170,
+        max_chars=5000,
+        key="scenario_editor",
+        on_change=update_scenario
+    )
+
+    st.session_state.scenario_input = scenario
+
+    if st.button(
+        "⚡ Evaluate Scenario",
+        type="primary",
+        use_container_width=True,
+        disabled=not rules
+    ):
+
+        st.session_state.decision = None
+
+        if not scenario.strip():
+
+            st.warning(
+                "Please enter a scenario."
+            )
+
+        else:
+
+            try:
+
+                with st.spinner(
+                    "Evaluating applicable rules..."
+                ):
+
+                    st.session_state.decision = (
+                        simulate_decision(
+                            scenario,
+                            rules
+                        )
+                    )
+
+            except Exception as error:
+
+                st.error(
+                    "Decision simulation failed."
+                )
+
+                st.caption(
+                    f"Error type: "
+                    f"{type(error).__name__}"
+                )
+
+    decision = current_decision()
+
+    if (
+        st.session_state.decision
+        and decision is None
+    ):
+
+        st.info(
+            "Scenario changed. "
+            "Evaluate it again for updated results."
         )
+
+    if decision:
 
         st.divider()
 
+        st.subheader("Decision Assessment")
 
+        status_message(
+            decision["overall_status"]
+        )
+
+        st.write(decision["summary"])
+
+        assessments = decision["assessments"]
+
+        counts = Counter(
+            item["status"]
+            for item in assessments
+        )
+
+        statuses = [
+            "Satisfied",
+            "Violated",
+            "Unknown",
+            "Not Applicable"
+        ]
+
+        columns = st.columns(4)
+
+        for column, status in zip(
+            columns, statuses
+        ):
+
+            column.metric(
+                status,
+                counts.get(status, 0)
+            )
+
+        st.bar_chart(
+            [
+                {
+                    "Status": status,
+                    "Rules": counts.get(status, 0)
+                }
+                for status in statuses
+            ],
+            x="Status",
+            y="Rules",
+            color="#818CF8"
+        )
+
+        missing_items = [
+            (item["rule_id"], missing)
+            for item in assessments
+            if item["status"] == "Unknown"
+            for missing in item.get(
+                "missing_information", []
+            )
+        ]
+
+        if missing_items:
+
+            with st.container(border=True):
+
+                st.subheader(
+                    "🔎 Missing Information"
+                )
+
+                for rule_id, missing in missing_items:
+
+                    st.write(
+                        f"• {rule_id}: {missing}"
+                    )
+
+        st.subheader("Rule-by-Rule Assessment")
+
+        selected_status = st.selectbox(
+            "Filter assessments",
+            ["All Assessments"] + statuses
+        )
+
+        for item in assessments:
+
+            if (
+                selected_status != "All Assessments"
+                and item["status"] != selected_status
+            ):
+                continue
+
+            with st.container(border=True):
+
+                rule_tag(
+                    item["rule_id"],
+                    item["category"]
+                )
+
+                st.subheader(
+                    item["rule_title"]
+                )
+
+                status_message(item["status"])
+
+                st.markdown("**Reasoning**")
+                st.write(item["reasoning"])
+
+                if item.get("missing_information"):
+
+                    st.markdown(
+                        "**Missing Information**"
+                    )
+
+                    for missing in item[
+                        "missing_information"
+                    ]:
+                        st.write("•", missing)
+
+                st.markdown("**Suggested Action**")
+
+                st.write(
+                    item["suggested_action"]
+                )
+
+                with st.expander(
+                    f"Source Evidence · "
+                    f"Page {item['source_page']}"
+                ):
+
+                    st.text(item["evidence"])
+
+        download_json(
+            decision,
+            "niyamlens_decision.json",
+            "Download Decision Report"
+        )
+
+        st.button(
+            "🌐 Visualize Decision Graph",
+            on_click=navigate,
+            args=("🌐 Evidence Graph",),
+            use_container_width=True
+        )
+
+        st.caption(
+            "AI-assisted assessment of extracted "
+            "rules only. Human review is required."
+        )
+
+
+# ==========================================
+# PAGE 6: INTERACTIVE EVIDENCE GRAPH
+# ==========================================
+
+elif page == "🌐 Evidence Graph":
+
+    st.caption("VISUAL INTELLIGENCE")
+
+    show_graph_dashboard(
+        analysis=analysis,
+        decision=current_decision()
+    )
+
+
+# ==========================================
+# PAGE 7: REPORTS
+# ==========================================
+
+elif page == "📥 Reports":
+
+    section_header(
+        "EXPORT CENTER",
+        "Intelligence Reports",
+        "Download structured intelligence "
+        "for documentation and review."
+    )
+
+    analysis_report = analysis.model_dump(
+        mode="json"
+    )
+
+    for index, rule_data in enumerate(
+        analysis_report["rules"],
+        start=1
+    ):
+
+        rule_data["rule_id"] = (
+            f"R-{index:03d}"
+        )
+
+        rule_data["evidence_matched"] = (
+            evidence_matches(
+                rules[index-1],
+                pages
+            )
+        )
+
+    decision = current_decision()
+
+    combined_report = {
+        "application": "NiyamLens AI",
+        "version": "1.0",
+        "document": (
+            st.session_state.document_name
+        ),
+        "analysis": analysis_report,
+        "decision": decision,
+        "disclaimer": (
+            "AI-generated analysis requires "
+            "human verification."
+        )
+    }
+
+    with st.container(border=True):
+
+        st.subheader(
+            "📄 Document Intelligence Report"
+        )
+
+        st.write(
+            "Structured rules, source quotations "
+            "and evidence matching results."
+        )
+
+        download_json(
+            analysis_report,
+            "niyamlens_analysis.json",
+            "Download Analysis JSON"
+        )
+
+    with st.container(border=True):
+
+        st.subheader(
+            "⚡ Decision Assessment Report"
+        )
+
+        if decision:
+
+            download_json(
+                decision,
+                "niyamlens_decision.json",
+                "Download Decision JSON"
+            )
+
+        else:
+
+            st.info(
+                "Run the Decision Simulator "
+                "to generate this report."
+            )
+
+    with st.container(border=True):
+
+        st.subheader(
+            "📦 Complete Intelligence Report"
+        )
+
+        st.write(
+            "Document analysis and available "
+            "decision assessments in one file."
+        )
+
+        download_json(
+            combined_report,
+            "niyamlens_complete_report.json",
+            "Download Complete Report"
+        )
+
+        with st.expander("Preview Report"):
+
+            st.json(combined_report)
+
+
+# ==========================================
 # FOOTER
+# ==========================================
 
-st.divider()
-
-st.caption(
-    "NiyamLens AI | Version 0.4 | "
-    "Secret Santa Hackathon 2026"
-)
-
-st.caption(
-    "AI-generated analysis requires "
-    "human verification."
-)
+render_footer()
