@@ -3,3 +3,5 @@ pymupdf
 python-dotenv
 google-genai
 pydantic
+pyvis
+networkx
