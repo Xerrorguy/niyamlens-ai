@@ -1,11 +1,13 @@
 
 import hashlib
+import json
 from collections import Counter
 
 import streamlit as st
 
 from core.pdf_processor import extract_pdf_text
 from core.rule_extractor import extract_rules
+from core.decision_engine import simulate_decision
 
 
 # ==========================================
@@ -62,6 +64,10 @@ st.markdown("""
     font-size: 42px;
 }
 
+.hero h3 {
+    color: #e0e7ff;
+}
+
 .hero p {
     color: #c7d2fe;
     margin-bottom: 0;
@@ -75,14 +81,16 @@ st.markdown("""
 # SESSION STATE
 # ==========================================
 
-if "analysis" not in st.session_state:
-    st.session_state.analysis = None
+defaults = {
+    "analysis": None,
+    "document_id": None,
+    "pages": [],
+    "decision": None
+}
 
-if "document_id" not in st.session_state:
-    st.session_state.document_id = None
-
-if "pages" not in st.session_state:
-    st.session_state.pages = []
+for key, value in defaults.items():
+    if key not in st.session_state:
+        st.session_state[key] = value
 
 
 # ==========================================
@@ -103,24 +111,26 @@ with st.sidebar:
     st.write("🧠 AI Rule Extraction")
     st.write("🛡️ Evidence Verification")
     st.write("📊 Rule Analytics")
+    st.write("⚡ What-if Decision Simulator")
 
     st.divider()
 
     st.subheader("Upcoming Modules")
 
-    st.caption("⚡ What-if Decision Simulator")
     st.caption("🌐 Interactive Evidence Graph")
 
     st.divider()
 
     st.caption("Secret Santa Hackathon 2026")
-    st.caption("Version 0.2 | Intelligence Engine")
+    st.caption("Version 0.3 | Decision Intelligence")
 
     if st.button(
         "Reset Analysis",
         use_container_width=True
     ):
         st.session_state.analysis = None
+        st.session_state.decision = None
+        st.session_state.pop("scenario_input", None)
         st.rerun()
 
 
@@ -135,6 +145,8 @@ st.markdown("""
     <p>
         Transform complex documents into structured,
         explainable and evidence-grounded intelligence.
+        Understand rules. Simulate decisions.
+        Trace the evidence.
     </p>
 </div>
 """, unsafe_allow_html=True)
@@ -161,13 +173,15 @@ if uploaded_file is None:
     st.session_state.analysis = None
     st.session_state.document_id = None
     st.session_state.pages = []
+    st.session_state.decision = None
+    st.session_state.pop("scenario_input", None)
 
     st.info(
         "Upload a PDF to begin your "
         "document intelligence journey."
     )
 
-    col1, col2, col3 = st.columns(3)
+    col1, col2, col3, col4 = st.columns(4)
 
     with col1:
         st.subheader("📄 Understand")
@@ -186,8 +200,15 @@ if uploaded_file is None:
     with col3:
         st.subheader("🛡️ Verify")
         st.write(
-            "Trace extracted rules back "
-            "to original source evidence."
+            "Trace rules back to "
+            "original source evidence."
+        )
+
+    with col4:
+        st.subheader("⚡ Simulate")
+        st.write(
+            "Evaluate real-world scenarios "
+            "against document rules."
         )
 
     st.stop()
@@ -206,8 +227,10 @@ document_id = hashlib.sha256(
 if document_id != st.session_state.document_id:
 
     st.session_state.analysis = None
+    st.session_state.decision = None
     st.session_state.pages = []
     st.session_state.document_id = None
+    st.session_state.pop("scenario_input", None)
 
     try:
 
@@ -252,7 +275,7 @@ col3.metric("Document Status", "Ready")
 
 
 # ==========================================
-# AI ANALYSIS BUTTON
+# AI RULE EXTRACTION
 # ==========================================
 
 st.divider()
@@ -264,6 +287,7 @@ if st.button(
 ):
 
     st.session_state.analysis = None
+    st.session_state.decision = None
 
     try:
 
@@ -335,16 +359,18 @@ if analysis is not None:
     )
 
     if not rules:
+
         st.warning(
             "No rules with matching source evidence "
             "were returned."
         )
 
-    tab1, tab2, tab3, tab4 = st.tabs([
+    tab1, tab2, tab3, tab4, tab5 = st.tabs([
         "📋 Overview",
         "🧠 Extracted Rules",
         "🛡️ Evidence",
-        "📥 Export"
+        "📥 Export",
+        "⚡ Decision Simulator"
     ])
 
 
@@ -385,6 +411,7 @@ if analysis is not None:
             )
 
         else:
+
             st.info("No rules to display.")
 
 
@@ -416,7 +443,7 @@ if analysis is not None:
 
         filtered_rules = []
 
-        for rule in rules:
+        for index, rule in enumerate(rules, start=1):
 
             category_match = (
                 selected_category == "All Categories"
@@ -436,7 +463,8 @@ if analysis is not None:
             )
 
             if category_match and search_match:
-                filtered_rules.append(rule)
+
+                filtered_rules.append((index, rule))
 
         st.caption(
             f"Showing {len(filtered_rules)} "
@@ -452,12 +480,12 @@ if analysis is not None:
             "Other": "📄"
         }
 
-        for rule in filtered_rules:
+        for index, rule in filtered_rules:
 
             with st.container(border=True):
 
                 st.caption(
-                    f"{rule.rule_id} | {rule.category}"
+                    f"R-{index:03d} | {rule.category}"
                 )
 
                 st.subheader(
@@ -470,10 +498,12 @@ if analysis is not None:
                 left, right = st.columns(2)
 
                 with left:
+
                     st.markdown("**Condition**")
                     st.write(rule.condition)
 
                 with right:
+
                     st.markdown("**Consequence**")
                     st.write(rule.consequence)
 
@@ -482,6 +512,7 @@ if analysis is not None:
                     st.markdown("**Exceptions**")
 
                     for exception in rule.exceptions:
+
                         st.write("•", exception)
 
                 with st.expander(
@@ -498,7 +529,7 @@ if analysis is not None:
 
 
     # ======================================
-    # TAB 3: EVIDENCE
+    # TAB 3: EVIDENCE INSPECTOR
     # ======================================
 
     with tab3:
@@ -521,7 +552,7 @@ if analysis is not None:
                 "Select a rule",
                 options=list(range(len(rules))),
                 format_func=lambda index: (
-                    f"{rules[index].rule_id} — "
+                    f"R-{index + 1:03d} — "
                     f"{rules[index].title}"
                 )
             )
@@ -550,11 +581,12 @@ if analysis is not None:
                 )
 
         else:
+
             st.info("No evidence available.")
 
 
     # ======================================
-    # TAB 4: EXPORT
+    # TAB 4: JSON EXPORT
     # ======================================
 
     with tab4:
@@ -566,7 +598,19 @@ if analysis is not None:
             "conditions and supporting evidence."
         )
 
-        report = analysis.model_dump_json(indent=2)
+        report_data = analysis.model_dump()
+
+        # Keep exported IDs consistent with simulator
+        for index, rule_data in enumerate(
+            report_data["rules"], start=1
+        ):
+            rule_data["rule_id"] = f"R-{index:03d}"
+
+        report = json.dumps(
+            report_data,
+            indent=2,
+            ensure_ascii=False
+        )
 
         st.download_button(
             label="📥 Download JSON Report",
@@ -579,6 +623,382 @@ if analysis is not None:
         with st.expander("Preview JSON data"):
 
             st.code(report, language="json")
+
+
+    # ======================================
+    # TAB 5: WHAT-IF DECISION SIMULATOR
+    # ======================================
+
+    with tab5:
+
+        st.header("⚡ What-if Decision Simulator")
+
+        st.write(
+            "Describe a situation and evaluate it "
+            "against the extracted document rules."
+        )
+
+        st.caption(
+            "Use fictional or non-sensitive scenarios. "
+            "Scenario text is sent to the AI provider. "
+            "This is an AI-assisted assessment."
+        )
+
+        scenario = st.text_area(
+            "Describe your scenario",
+            placeholder=(
+                "I am participating solo, using a "
+                "new GitHub repository, but my project "
+                "was developed before the hackathon."
+            ),
+            height=150,
+            max_chars=5000,
+            key="scenario_input"
+        )
+
+        if not rules:
+
+            st.warning(
+                "Extract rules before running "
+                "the decision simulator."
+            )
+
+        if st.button(
+            "⚡ Simulate Decision",
+            type="primary",
+            use_container_width=True,
+            disabled=not rules
+        ):
+
+            st.session_state.decision = None
+
+            if not scenario.strip():
+
+                st.warning(
+                    "Please enter a scenario."
+                )
+
+            else:
+
+                try:
+
+                    with st.spinner(
+                        "Evaluating rules, conditions "
+                        "and missing information..."
+                    ):
+
+                        st.session_state.decision = (
+                            simulate_decision(
+                                scenario,
+                                rules
+                            )
+                        )
+
+                except Exception as error:
+
+                    st.error(
+                        "Decision simulation failed. "
+                        "Check the API connection "
+                        "and model availability."
+                    )
+
+                    st.caption(
+                        f"Error type: "
+                        f"{type(error).__name__}"
+                    )
+
+
+        # ==================================
+        # DECISION RESULTS
+        # ==================================
+
+        decision = st.session_state.decision
+
+        if decision is not None:
+
+            if decision["scenario"] != scenario:
+
+                st.info(
+                    "Scenario changed. Run the "
+                    "simulator again for updated results."
+                )
+
+            else:
+
+                st.divider()
+
+                st.subheader("Decision Assessment")
+
+                status = decision["overall_status"]
+
+                if status == "Rule Conflict Detected":
+
+                    st.error(
+                        "❌ Rule Conflict Detected"
+                    )
+
+                elif status == "More Information Required":
+
+                    st.warning(
+                        "⚠️ More Information Required"
+                    )
+
+                elif status == "Assessed Conditions Satisfied":
+
+                    st.success(
+                        "✅ Assessed Conditions Satisfied"
+                    )
+
+                else:
+
+                    st.info(status)
+
+                st.caption(
+                    "AI-generated assessment, "
+                    "not an official eligibility decision."
+                )
+
+                st.write(decision["summary"])
+
+                assessments = decision["assessments"]
+
+                counts = Counter(
+                    item["status"]
+                    for item in assessments
+                )
+
+                c1, c2, c3, c4 = st.columns(4)
+
+                c1.metric(
+                    "Satisfied",
+                    counts.get("Satisfied", 0)
+                )
+
+                c2.metric(
+                    "Violated",
+                    counts.get("Violated", 0)
+                )
+
+                c3.metric(
+                    "Unknown",
+                    counts.get("Unknown", 0)
+                )
+
+                c4.metric(
+                    "Not Applicable",
+                    counts.get("Not Applicable", 0)
+                )
+
+
+                # ==========================
+                # ASSESSMENT DISTRIBUTION
+                # ==========================
+
+                st.subheader("Assessment Distribution")
+
+                assessment_chart = [
+                    {
+                        "Status": name,
+                        "Rules": counts.get(name, 0)
+                    }
+                    for name in [
+                        "Satisfied",
+                        "Violated",
+                        "Unknown",
+                        "Not Applicable"
+                    ]
+                ]
+
+                st.bar_chart(
+                    assessment_chart,
+                    x="Status",
+                    y="Rules",
+                    color="#818CF8"
+                )
+
+
+                # ==========================
+                # MISSING INFORMATION
+                # ==========================
+
+                missing_items = []
+
+                for item in assessments:
+
+                    if item["status"] == "Unknown":
+
+                        for missing in item[
+                            "missing_information"
+                        ]:
+
+                            missing_items.append(
+                                (
+                                    item["rule_id"],
+                                    missing
+                                )
+                            )
+
+                if missing_items:
+
+                    st.subheader(
+                        "🔎 Missing Information"
+                    )
+
+                    with st.container(border=True):
+
+                        st.warning(
+                            "Additional information "
+                            "is required for some rules."
+                        )
+
+                        for rule_id, missing in missing_items:
+
+                            st.write(
+                                f"• {rule_id}: {missing}"
+                            )
+
+
+                # ==========================
+                # RULE-BY-RULE ASSESSMENT
+                # ==========================
+
+                st.subheader(
+                    "Rule-by-Rule Assessment"
+                )
+
+                selected_status = st.selectbox(
+                    "Filter assessments",
+                    [
+                        "All Assessments",
+                        "Satisfied",
+                        "Violated",
+                        "Unknown",
+                        "Not Applicable"
+                    ],
+                    key="decision_status_filter"
+                )
+
+                status_icons = {
+                    "Satisfied": "✅",
+                    "Violated": "❌",
+                    "Unknown": "⚠️",
+                    "Not Applicable": "➖"
+                }
+
+                visible_assessments = [
+                    item
+                    for item in assessments
+                    if selected_status == "All Assessments"
+                    or item["status"] == selected_status
+                ]
+
+                st.caption(
+                    f"Showing {len(visible_assessments)} "
+                    f"of {len(assessments)} assessments"
+                )
+
+                for item in visible_assessments:
+
+                    with st.container(border=True):
+
+                        st.caption(
+                            f"{item['rule_id']} | "
+                            f"{item['category']}"
+                        )
+
+                        st.subheader(
+                            f"{status_icons[item['status']]} "
+                            f"{item['rule_title']}"
+                        )
+
+                        if item["status"] == "Satisfied":
+
+                            st.success("Satisfied")
+
+                        elif item["status"] == "Violated":
+
+                            st.error("Violated")
+
+                        elif item["status"] == "Unknown":
+
+                            st.warning("Unknown")
+
+                        else:
+
+                            st.info("Not Applicable")
+
+                        st.markdown("**Reasoning**")
+
+                        st.write(item["reasoning"])
+
+                        if item["missing_information"]:
+
+                            st.markdown(
+                                "**Missing Information**"
+                            )
+
+                            for missing in item[
+                                "missing_information"
+                            ]:
+
+                                st.write("•", missing)
+
+                        st.markdown("**Suggested Action**")
+
+                        st.write(
+                            item["suggested_action"]
+                        )
+
+                        with st.expander(
+                            f"🛡️ Source Evidence — "
+                            f"Page {item['source_page']}"
+                        ):
+
+                            st.text(item["evidence"])
+
+                            st.caption(
+                                "Evidence inherited from "
+                                "the source-matched rule."
+                            )
+
+
+                # ==========================
+                # DECISION REPORT EXPORT
+                # ==========================
+
+                st.divider()
+
+                st.subheader(
+                    "📥 Export Decision Report"
+                )
+
+                decision_report = json.dumps(
+                    decision,
+                    indent=2,
+                    ensure_ascii=False
+                )
+
+                st.download_button(
+                    "Download Decision Report",
+                    data=decision_report,
+                    file_name="niyamlens_decision.json",
+                    mime="application/json",
+                    use_container_width=True
+                )
+
+                with st.expander(
+                    "Preview Decision JSON"
+                ):
+
+                    st.code(
+                        decision_report,
+                        language="json"
+                    )
+
+                st.caption(
+                    "Assessment covers extracted rules "
+                    "only. Human verification is required."
+                )
 
 
 # ==========================================
@@ -607,8 +1027,8 @@ with st.expander("📄 Original Document Preview"):
 st.divider()
 
 st.caption(
-    "NiyamLens AI | Evidence-grounded document "
-    "intelligence | Secret Santa Hackathon 2026"
+    "NiyamLens AI | Evidence-grounded Decision "
+    "Intelligence | Secret Santa Hackathon 2026"
 )
 
 st.caption(
