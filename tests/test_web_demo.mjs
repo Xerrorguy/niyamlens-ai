@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import {SAMPLES,analyze,parseConstraint,detectConflicts,evaluate} from '../docs/engine.mjs';
+const sample=analyze(SAMPLES["Secret Santa — sample rules"],"Demo");
+assert.equal(sample.rules.length,6);
+assert.ok(sample.rules.every(r=>sample.pages[r.source_page-1].includes(r.evidence)));
+const bad=evaluate(sample.rules,{"team size":5,"repository":"old","project":"old"});
+assert.equal(bad.assessments.filter(a=>a.status==="Violated").length,3);
+assert.equal(bad.overall_status,"Rule Conflict Detected");
+assert.equal(evaluate(sample.rules,{"team size":1}).overall_status,"More Information Required");
+assert.equal(detectConflicts(analyze(SAMPLES["Conflicting competition policy — fictional"],"Conflict").rules).length,2);
+assert.equal(detectConflicts(analyze(SAMPLES["Conditional rules — fictional"],"Conditional").rules).length,0);
+assert.equal(parseConstraint("Teams may have at least 4 members if an organizer grants an exception."),null);
+assert.throws(()=>analyze([""],"Empty"));
+assert.equal(detectConflicts(analyze(["Teams must have at most 3 members. Teams must have at least 2 members."],"Compatible").rules).length,0);
+console.log("10 browser engine assertions passed.");
